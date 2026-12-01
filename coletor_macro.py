@@ -62,6 +62,13 @@ def main():
     db = banco.abrir(args.db, SCHEMA)
 
     if not terminal_mt5.iniciar(mt5):
+        # MT5 sem login (1/12/2026): cotacoes pelo RTD do Profit enquanto o MT5 nao voltar (fallback_rtd.py)
+        import fallback_rtd
+        if fallback_rtd.reserva_disponivel():
+            n = fallback_rtd.rodar_macro(db, datetime.now().strftime("%Y%m%d_%H%M%S") + "_rtd", ATIVOS, mt5,
+                                         terminal_mt5, args.intervalo, args.segundos)
+            print(f"Linhas gravadas: {n}", flush=True)
+            return
         raise SystemExit(f"initialize falhou: {mt5.last_error()}")
     grupo_de = {s: g for g, lista in ATIVOS.items() for s in lista}
     for s in list(grupo_de):

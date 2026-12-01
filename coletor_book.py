@@ -184,6 +184,13 @@ def main():
     db = banco.abrir(args.db, SCHEMA)
 
     if not terminal_mt5.iniciar(mt5):
+        # MT5 sem login (1/12/2026): so o preco, pelo RTD do Profit, ate o MT5 voltar (fallback_rtd.py)
+        import fallback_rtd
+        if fallback_rtd.reserva_disponivel() and fallback_rtd.codigo_rtd(sym):
+            n = fallback_rtd.rodar_snapshots(db, datetime.now().strftime("%Y%m%d_%H%M%S") + "_rtd", sym, mt5,
+                                             terminal_mt5, args.intervalo, args.segundos)
+            print(f"Snapshots (RTD): {n}", flush=True)
+            return
         raise SystemExit(f"initialize falhou: {mt5.last_error()}")
     if not mt5.symbol_select(sym, True) or not mt5.market_book_add(sym):
         raise SystemExit(f"nao foi possivel assinar o livro de {sym}: {mt5.last_error()}")
