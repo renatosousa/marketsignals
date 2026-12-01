@@ -65,8 +65,11 @@ def main():
         # MT5 sem login (1/12/2026): cotacoes pelo RTD do Profit enquanto o MT5 nao voltar (fallback_rtd.py)
         import fallback_rtd
         if fallback_rtd.reserva_disponivel():
+            import coletor_tryd  # agressao do WIN pela fita do Tryd (negocios do contrato da janela)
+            wini = next((a for a in coletor_tryd.ATIVOS if a.startswith("WIN")), None)
             n = fallback_rtd.rodar_macro(db, datetime.now().strftime("%Y%m%d_%H%M%S") + "_rtd", ATIVOS, mt5,
-                                         terminal_mt5, args.intervalo, args.segundos)
+                                         terminal_mt5, args.intervalo, args.segundos,
+                                         book={"WIN$": wini, "BOVA11": None})
             print(f"Linhas gravadas: {n}", flush=True)
             return
         raise SystemExit(f"initialize falhou: {mt5.last_error()}")
