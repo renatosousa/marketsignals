@@ -62,6 +62,47 @@ def test_passo_grava_e_nao_repete():
     assert k.passo(db, lambda i: "", "s_tryd", 3) == "sem book"
 
 
+def ofertas(compras, vendas):
+    """[(corretora, qtd, preco)] de cada lado -> celulas das duas janelas, coerentes entre si."""
+    d = {}
+    for lado, (ci, qi, pi), (cp, cq) in ((compras, (0, 1, 2), (0, 3)), (vendas, (5, 4, 3), (1, 4))):
+        soma = {}
+        for i, (corr, q, p) in enumerate(lado):
+            d[f"WDOF27.0.{i}.{ci}"], d[f"WDOF27.0.{i}.{qi}"], d[f"WDOF27.0.{i}.{pi}"] = corr, str(q), str(p).replace(".", ",")
+            soma[p] = soma.get(p, 0) + q
+        for i, (p, q) in enumerate(soma.items()):
+            d[f"WDOF27.3.{i}.{cp}"], d[f"WDOF27.3.{i}.{cq}"] = str(p).replace(".", ","), str(q)
+    return d
+
+
+COMPRAS = [("003-XP", 5, 100.0), ("008-UBS", 20, 100.0), ("003-XP", 7, 100.0), ("085-BTG", 3, 99.5), ("003-XP", 1, 99.0)]
+VENDAS = [("008-UBS", 4, 100.5), ("085-BTG", 6, 101.0), ("085-BTG", 2, 101.0), ("003-XP", 9, 101.5)]
+
+
+def test_ofertas_por_corretora():
+    db = sqlite3.connect(":memory:")
+    db.executescript(c.SCHEMA)
+    d, pedidos = ofertas(COMPRAS, VENDAS), []
+
+    def ler(item):
+        pedidos.append(item)
+        return d.get(item, "")
+    assert c.passo_ofertas(db, ler, "WDOF27") == 4
+    assert sum(i.startswith("WDOF27.0.") for i in pedidos) == c.BLOCO * 6       # um bloco bastou
+    assert db.execute("SELECT dist, preco, corretora, qtd, ordens, maior FROM tryd_ofertas WHERE lado='COMPRA' "
+                      "ORDER BY dist, corretora").fetchall() == \
+        [(1, 100.0, "003-XP", 12.0, 2, 7.0), (1, 100.0, "008-UBS", 20.0, 1, 20.0), (2, 99.5, "085-BTG", 3.0, 1, 3.0)]
+
+
+def test_ofertas_que_nao_batem_com_a_profundidade():
+    db = sqlite3.connect(":memory:")
+    db.executescript(c.SCHEMA)
+    d = ofertas(COMPRAS, VENDAS)
+    d["WDOF27.3.0.3"] = d["WDOF27.3.1.3"] = "90"                # janela filtrada ou fotos de instantes diferentes
+    assert c.passo_ofertas(db, lambda i: d.get(i, ""), "WDOF27") == 2
+    assert db.execute("SELECT DISTINCT lado FROM tryd_ofertas").fetchall() == [("VENDA",)]
+
+
 if __name__ == "__main__":
     for nome, fn in list(globals().items()):
         if nome.startswith("test_"):
