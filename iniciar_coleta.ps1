@@ -23,7 +23,8 @@ $coletas = [ordered]@{
     # book de WIN e WDO pelo DDE do Tryd (janelas Ofertas e Profundidade, topico LVL2) enquanto o MT5 da Genial nao conecta
     # (2/12/2026): 60 niveis + corretora por ordem + agressao pela fita. Com o MT5 de volta, os coletores do MT5 gravam
     # as mesmas tabelas; desligue esta linha ou deixe: grava em sessao '*_tryd', separada.
-    'BOOKTRYD'      = @('BOOKTRYD', '--db', 'dados/book.db', '--script', 'coletor_book_tryd.py')
+    # DESATIVADO em 2/12/2026: com 1.800 celulas assinadas o Tryd congela o book e a fita em 1 a 5 min e so volta reiniciando
+    # 'BOOKTRYD'    = @('BOOKTRYD', '--db', 'dados/book.db', '--script', 'coletor_book_tryd.py')
     # leiloes de compromissadas do BC (Tomador 09:00, 1047 12:00-12:30) e Selic: busca a cada 20 min
     'BCB'           = @('BCB', '--db', 'dados/book.db', '--script', 'coletor_bcb.py')
     # resultados dos leiloes do Tesouro (planilha do SISWEB): sobe as 08:00 (pega Extras do dia anterior), em terca/quinta
