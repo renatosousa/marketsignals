@@ -35,7 +35,7 @@
 
   .corr td { vertical-align: middle; }
   .corr th.esp, .corr td.esp { min-width: 150px; }
-  .corr .gr { color: var(--muted); display: block; font-size: 11px; }
+  .corr .gr, #absorcao .gr { color: var(--muted); display: block; font-size: 11px; }
   .corr th:first-child, .corr td:first-child { position: sticky; left: 0; background: var(--surface); z-index: 1; }
   .alta { max-height: none; }
   .lado { display: inline-block; min-width: 52px; font-weight: 650; }
@@ -45,7 +45,10 @@
   @media (max-width: 520px) {
     .corr th, .corr td { padding: 3px 3px; }
     .corr th { font-size: 11px; white-space: normal; }
-    #grandes td.esq { white-space: normal; }
+    #grandes td.esq, #absorcao td.esq { white-space: normal; }
+    #absorcao th, #absorcao td { padding: 3px 2px; font-size: 12px; }
+    #absorcao th { white-space: normal; }
+    #absorcao .lado { min-width: 0; }
     .corr th.esp, .corr td.esp { min-width: 96px; }
     .corr .espelho { min-width: 90px; }
     .corr .espelho > span { padding: 0 3px; font-size: 11px; }
@@ -83,6 +86,15 @@
       <div class="tab-wrap" id="paredes"><div class="vazio">carregando…</div></div>
       <p class="nota">Só os 2 melhores níveis de cada lado, em fotos a cada 5 s. Uma ordem pode ser cancelada antes de negociar.</p>
     </div>
+  </div>
+
+  <div class="card bloco">
+    <div class="card-top"><h3>Absorção hoje</h3><span class="unid" id="abs-sub" style="margin:0"></span></div>
+    <p class="nota" id="abs-placar" style="margin-top:0"></p>
+    <div class="rolagem" id="absorcao"><div class="vazio">carregando…</div></div>
+    <p class="nota">Em 5 min, o mercado agrediu para um lado, o preço não andou e uma corretora segurou pelo menos metade com ordens
+      paradas. Segurou: contratos dela e o saldo agredido, nos negócios lidos; ela passa do saldo quando outras corretoras ficaram do
+      lado contrário. Após: pontos a favor (+) ou contra (−) de quem absorveu.</p>
   </div>
 
   <div class="card bloco">
@@ -185,6 +197,23 @@
       : '<div class="vazio">nenhuma ordem grande nos 2 melhores níveis agora</div>';
   }
 
+  function absorcao() {
+    const l = d.absorcoes, p = d.placar_absorcao;
+    $("#abs-sub").textContent = l.length ? `${l.length} ${l.length === 1 ? "caso" : "casos"}` : "";
+    const h = p ? p.horizontes.filter(x => x.n) : [];
+    $("#abs-placar").textContent = h.length
+      ? `Informação, não sinal. Em ${p.n} casos de ${p.dias} pregões, o preço foi a favor de quem absorveu em ` +
+        h.map(x => `${pct(x.favor)} após ${x.min} min (média ${sinal(x.media, 1)})`).join(", ") + `. Detectados ao vivo: ${p.ao_vivo}.`
+      : "";
+    const dep = v => v == null ? "<td>–</td>" : `<td class="${classeSinal(v)}">${sinal(v, 1)}</td>`;
+    $("#absorcao").innerHTML = l.length
+      ? `<table><thead><tr><th>Hora</th><th class="esq">Lado</th><th class="esq">Corretora</th><th>Segurou</th><th>Preço</th><th>Após 5 min</th><th>Após 15 min</th></tr></thead><tbody>` +
+        l.map(a => `<tr><td>${horaMin(a.minuto)}</td><td class="esq">${lado(a.lado)}</td><td class="esq">${esc(a.corretora)}</td>` +
+          `<td title="posição no Tryd em 5 min: ${a.pos_var == null ? "sem dado" : sinal(a.pos_var, 0)}">${fmt(a.passivo, 0)}<span class="gr">de ${fmt(a.agressao, 0)}</span></td>` +
+          `<td>${fmt(a.preco, 1)}</td>${dep(a.r5)}${dep(a.r15)}</tr>`).join("") + "</tbody></table>"
+      : '<div class="vazio">nenhuma até agora</div>';
+  }
+
   const PESO = {
     livro: c => c.livro_c + c.livro_v,
     agr: c => Math.abs(c.agr_c - c.agr_v),
@@ -226,7 +255,7 @@
     if (!d) return;
     if (d.vazio) { $("#atualizado").textContent = `${d.ativo}: sem negócios nos últimos 8 dias`; return; }
     $("#atualizado").textContent = `${d.ativo} · ${diaBR(d.dia)} ${horaMs(d.preco.hora_ms)}${d.aberto ? "" : " · fora do pregão"}`;
-    fontes(); tiles(); livro(); paredes(); corretoras(); grandes(); graficos();
+    fontes(); tiles(); livro(); paredes(); absorcao(); corretoras(); grandes(); graficos();
     const lac = d.lacunas.map(([a, b]) => `${horaMin(a)} a ${horaMin(b)}`).join(", ");
     $("#rodape").textContent = `A fita leu ${pct(d.agressao.captura_dia)} dos negócios do dia` +
       (lac ? `, sem nenhum dado de ${lac}` : "") + ". Os saldos de agressão são uma amostra. Leitura dos dados, não recomendação.";

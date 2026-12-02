@@ -4,6 +4,7 @@
   book      snapshots + niveis (coletor_book_tryd, sessao '*_tryd')     profundidade e desequilibrio
   ofertas   tryd_ofertas (coletor_book_tryd)  quem esta parado no livro, nos 2 melhores niveis, e as ordens grandes
   saldo     tryd_saldo (coletor_tryd)         posicao do dia por corretora (fonte exata dos totais)
+  absorcao  absorcao (absorcao.py)            corretora que segurou a agressao do mercado, e o que o preco fez depois
 
 Limites que a tela precisa mostrar:
   - a fita e uma AMOSTRA: nas rajadas a janela do Tryd (250 linhas) gira mais rapido que a leitura. O `num` anda de 10 em 10 por
@@ -74,8 +75,8 @@ class Fita:
     def _negocio(self, num, ms, qtd, preco, comp, vend, agr):
         self.n += 1
         self.num_min = num if self.num_min is None else min(self.num_min, num)
-        m = self.minutos.setdefault(ms // 60_000, {"n": 0, "c": 0.0, "v": 0.0, "corr": {}, "num": -1, "num_min": num,
-                                                   "num_max": num, "preco": None, "alta": None, "baixa": None, "abre": None})
+        m = self.minutos.setdefault(ms // 60_000, {"n": 0, "c": 0.0, "v": 0.0, "corr": {}, "pas": {}, "fin": 0.0, "vol": 0.0,
+                                                   "num": -1, "num_min": num, "num_max": num, "preco": None, "alta": None, "baixa": None, "abre": None})
         m["n"] += 1
         m["num_min"], m["num_max"] = min(m["num_min"], num), max(m["num_max"], num)
         if agr == "Direto":  # negocio combinado fora do livro: conta na captura, nao no preco nem na agressao
@@ -85,6 +86,7 @@ class Fita:
             return
         if num > m["num"]:
             m["num"], m["preco"] = num, preco
+        m["fin"], m["vol"] = m["fin"] + qtd * preco, m["vol"] + qtd
         m["abre"] = preco if m["abre"] is None else m["abre"]
         m["alta"] = preco if m["alta"] is None else max(m["alta"], preco)
         m["baixa"] = preco if m["baixa"] is None else min(m["baixa"], preco)
@@ -96,6 +98,7 @@ class Fita:
         corr = (comp if lado == "C" else vend) or "?"
         m[lado.lower()] += qtd
         m["corr"].setdefault(corr, [0.0, 0.0])[lado == "V"] += qtd
+        m["pas"].setdefault((vend if lado == "C" else comp) or "?", [0.0, 0.0])[lado == "C"] += qtd  # [comprou, vendeu] parado
         r = self._corrida
         if r and r["lado"] == lado and r["corretora"] == corr and 0 <= ms - r["fim"] <= JUNTA_MS:
             r["fim"], r["ate"], r["qtd"], r["n"] = ms, preco, r["qtd"] + qtd, r["n"] + 1
@@ -231,6 +234,23 @@ def ultimas_grandes(grandes):
     return [{k: g[k] for k in ("ms", "lado", "corretora", "contra", "qtd", "n", "de", "ate")} for g in ordem if id(g) in ficam]
 
 
+def ler_absorcao(con, ativo, dia):
+    """(absorcoes do dia, placar de todos os pregoes gravados). Placar: resultado a favor de quem absorveu, por horizonte."""
+    import absorcao
+    hs = absorcao.HORIZONTES
+    cols = ", ".join(f"r{h}" for h in hs)
+    hoje = [dict(zip(("minuto", "corretora", "lado", "passivo", "agressao", "pos_var", "preco", *(f"r{h}" for h in hs)), r))
+            for r in con.execute(f"SELECT minuto, corretora, lado, passivo, agressao, pos_var, preco, {cols} FROM absorcao "
+                                 "WHERE dia=? AND ativo=? ORDER BY minuto DESC", (dia, ativo))]
+    n, dias, vivo = con.execute("SELECT count(*), count(DISTINCT dia), coalesce(sum(visto_ms-(dia*?+(minuto+1)*60000)<?), 0) "
+                                "FROM absorcao", (DIA_MS, absorcao.AO_VIVO_MS)).fetchone()
+    placar = {"n": n, "dias": dias, "ao_vivo": vivo, "janela": absorcao.W, "horizontes": []}
+    for h in hs:
+        k, media, favor = con.execute(f"SELECT count(r{h}), avg(r{h}), avg(r{h}>0) FROM absorcao WHERE r{h} IS NOT NULL").fetchone()
+        placar["horizontes"].append({"min": h, "n": k, "media": media, "favor": favor})
+    return hoje, placar
+
+
 def dolar(con, janela=5, agora=None, ativo=None):
     ativo = ativo or contrato()
     agora = int(agora or local_br_ms())
@@ -267,6 +287,10 @@ def dolar(con, janela=5, agora=None, ativo=None):
         livro, paredes, ts_of, fotos = ler_ofertas(con, ativo, fim - janela * 60_000, fim + 1)
     except sqlite3.OperationalError:
         livro, paredes, ts_of, fotos = {}, [], None, 0
+    try:
+        absorcoes, placar = ler_absorcao(con, ativo, dia)
+    except sqlite3.OperationalError:  # tabela ainda nao criada (absorcao.py)
+        absorcoes, placar = [], None
     ts_s, saldo = foto_saldo(con, ativo, ini, ini + DIA_MS)
     ts_s0, saldo0 = foto_saldo(con, ativo, ini, ts_s - janela * 60_000 + 1) if ts_s else (None, {})
 
@@ -309,6 +333,6 @@ def dolar(con, janela=5, agora=None, ativo=None):
         "agressao": {"compra": compra, "venda": venda, "captura": f.captura(jan), "captura_dia": f.captura()},
         "lacunas": lacunas(f.minutos, min_fim), "book": book, "fotos_ofertas": fotos,
         "corretoras": corretoras, "paredes": paredes,
-        "grandes": ultimas_grandes(f.grandes),
+        "grandes": ultimas_grandes(f.grandes), "absorcoes": absorcoes, "placar_absorcao": placar,
         "series": {"t": t, "preco": preco, "agressao": acum, "desequilibrio": desq},
     }

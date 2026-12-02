@@ -23,6 +23,9 @@ $coletas = [ordered]@{
     # book do WDO pelo DDE do Tryd (janela Profundidade, 10 niveis, 1 leitura/s) enquanto nao ha MT5 (2/12/2026). Leve de
     # proposito: a versao que assinava 1.800 celulas congelava o book e a fita. Grava em sessao '*_tryd' (coletor_book_tryd.py)
     'BOOKTRYD'      = @('BOOKTRYD', '--db', 'dados/book.db', '--script', 'coletor_book_tryd.py')
+    # absorcao no WDO (uma corretora segura a agressao e o preco nao anda), a cada minuto, so com a fita do Tryd; grava o
+    # evento e o que o preco fez depois. Informacao do painel /dolar, nao sinal (absorcao.py)
+    'ABSORCAO'      = @('ABSORCAO', '--db', 'dados/book.db', '--script', 'absorcao.py')
     # leiloes de compromissadas do BC (Tomador 09:00, 1047 12:00-12:30) e Selic: busca a cada 20 min
     'BCB'           = @('BCB', '--db', 'dados/book.db', '--script', 'coletor_bcb.py')
     # resultados dos leiloes do Tesouro (planilha do SISWEB): sobe as 08:00 (pega Extras do dia anterior), em terca/quinta
