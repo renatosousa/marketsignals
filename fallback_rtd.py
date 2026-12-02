@@ -205,6 +205,26 @@ class Snapshots:
         return True
 
 
+_CEDE = {}  # simbolo -> (quando checou, resultado): a consulta roda no maximo a cada 3 s
+
+
+def book_do_tryd_ativo(db, simbolo, janela_s=5):
+    """True se o coletor_book_tryd.py gravou snapshots deste simbolo nos ultimos `janela_s` s (sessao '*_tryd'): ele traz
+    book de 60 niveis e agressao, e o fallback so de preco nao deve misturar linhas no mesmo simbolo."""
+    agora = time.time()
+    ant = _CEDE.get(simbolo)
+    if ant and agora - ant[0] < 3:
+        return ant[1]
+    try:
+        r = db.execute("SELECT 1 FROM snapshots WHERE symbol=? AND ts_ms>? AND sessao LIKE '%\\_tryd' ESCAPE '\\' LIMIT 1",
+                       (simbolo, local_br_ms() - janela_s * 1000)).fetchone()
+        res = r is not None
+    except sqlite3.OperationalError:
+        res = ant[1] if ant else False
+    _CEDE[simbolo] = (agora, res)
+    return res
+
+
 def rodar_macro(db, sessao, simbolos_por_grupo, mt5, terminal_mt5, intervalo=1.0, segundos=0.0, book=None):
     """Laco unico do fallback: macro_cotacoes e, com `book` ({simbolo: ativo_da_fita ou None}), os snapshots desses
     simbolos. Devolve quando o tempo acaba, o RTD trava ou o MT5 volta."""
@@ -241,6 +261,9 @@ def rodar_macro(db, sessao, simbolos_por_grupo, mt5, terminal_mt5, intervalo=1.0
                 db.rollback()
                 print(f"aviso: gravacao adiada ({e})", flush=True)
         for b in livros:
+            if book_do_tryd_ativo(db, b.simbolo):
+                b.ultimo_num, b.acc = None, [0, 0.0, 0.0]  # ao voltar, a fita recomeca do ponto atual
+                continue
             if b.passo(db, sessao, cotacao(valores, b.codigo, hoje())):
                 gravadas += 1
                 ultima_novidade = time.time()
