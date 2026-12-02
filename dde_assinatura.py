@@ -1,5 +1,7 @@
 """Assinatura DDE (XTYP_ADVSTART) do Tryd/Profit: o servidor AVISA cada celula que muda, como o Excel faz com um link.
 
+SEM USO: com 1.800 itens assinados o Tryd congelou o book e a fita em 1 a 5 min (2/12/2026). Ver coletor_book_tryd.py.
+
 Para o book isso importa: ler 600 celulas uma a uma (dde_tryd.Dde.ler) leva 1 a 2 s e o WIN anda varios pontos nesse
 tempo, entao a "foto" saia incoerente (compra >= venda). Aqui o espelho local se atualiza celula a celula, em tempo real
 (~400 atualizacoes/s para 180 itens, medido em 2/12/2026), e ler o espelho e instantaneo.

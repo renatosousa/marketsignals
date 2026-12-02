@@ -20,11 +20,9 @@ $coletas = [ordered]@{
     # corretoras do Tryd por DDE: saldo por corretora a cada 10 s + fita de negocios com corretora (coletor_tryd.py).
     # So grava com o Tryd aberto e as janelas "Saldo por corretora" e "Negocios" do WIN abertas com a exportacao DDE ligada
     'TRYD'          = @('TRYD', '--db', 'dados/book.db', '--script', 'coletor_tryd.py')
-    # book de WIN e WDO pelo DDE do Tryd (janelas Ofertas e Profundidade, topico LVL2) enquanto o MT5 da Genial nao conecta
-    # (2/12/2026): 60 niveis + corretora por ordem + agressao pela fita. Com o MT5 de volta, os coletores do MT5 gravam
-    # as mesmas tabelas; desligue esta linha ou deixe: grava em sessao '*_tryd', separada.
-    # DESATIVADO em 2/12/2026: com 1.800 celulas assinadas o Tryd congela o book e a fita em 1 a 5 min e so volta reiniciando
-    # 'BOOKTRYD'    = @('BOOKTRYD', '--db', 'dados/book.db', '--script', 'coletor_book_tryd.py')
+    # book do WDO pelo DDE do Tryd (janela Profundidade, 10 niveis, 1 leitura/s) enquanto nao ha MT5 (2/12/2026). Leve de
+    # proposito: a versao que assinava 1.800 celulas congelava o book e a fita. Grava em sessao '*_tryd' (coletor_book_tryd.py)
+    'BOOKTRYD'      = @('BOOKTRYD', '--db', 'dados/book.db', '--script', 'coletor_book_tryd.py')
     # leiloes de compromissadas do BC (Tomador 09:00, 1047 12:00-12:30) e Selic: busca a cada 20 min
     'BCB'           = @('BCB', '--db', 'dados/book.db', '--script', 'coletor_bcb.py')
     # resultados dos leiloes do Tesouro (planilha do SISWEB): sobe as 08:00 (pega Extras do dia anterior), em terca/quinta

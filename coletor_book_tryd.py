@@ -1,50 +1,38 @@
-"""Book de ofertas do WIN e do WDO pelo DDE do Tryd (topico `LVL2`), para quando o MT5 nao conecta.
+"""Book de ofertas pelo DDE do Tryd (topico `LVL2`, janela Profundidade), para quando o MT5 nao conecta. Versao LEVE.
 
-Usa duas janelas do Tryd com a exportacao DDE ligada, por contrato:
-  Profundidade (indice 3): `<ativo>.3.<linha>.<coluna>`, 60 niveis de preco por lado: 0 preco da compra, 1 preco da venda,
-      2 "ordens compra / ordens venda", 3 quantidade da compra, 4 quantidade da venda, 5 distancia. E o book agregado,
-      como o do MT5, mas com o numero de ordens por nivel.
-  Ofertas (indice 0): `<ativo>.0.<linha>.<coluna>`, 200 ORDENS por lado, com a corretora de cada uma: 0 agente da compra,
-      1 quantidade, 2 preco da compra, 3 preco da venda, 4 quantidade, 5 agente da venda. Dai sai o volume por corretora.
+Profundidade (indice 3): `<ativo>.3.<linha>.<coluna>`, um nivel de preco por linha: 0 preco da compra, 1 preco da venda,
+2 "ordens compra / ordens venda", 3 quantidade da compra, 4 quantidade da venda, 5 distancia.
 
-A leitura e por ASSINATURA (dde_assinatura.py): o Tryd avisa cada celula que muda e o espelho local fica sempre coerente.
-Ler celula a celula levava 1 a 2 s por foto e o book saia cruzado (compra >= venda) varias vezes por minuto.
+CUIDADO COM A CARGA (2/12/2026): a primeira versao assinava 1.800 celulas (XTYP_ADVSTART, dde_assinatura.py) e o Tryd
+congelava o book E A FITA em 1 a 5 min, sem voltar ate ser reiniciado. A fita perdida nao se recupera. Por isso aqui:
+  - so pedidos avulsos (XTYP_REQUEST): NIVEIS_PROF niveis x 4 colunas por segundo;
+  - a fita e o vigia: sem negocio novo do contrato em tryd_fita ha FITA_PARADA_S, o coletor nao toca no DDE.
+O primeiro pedido de cada celula depois de conectar volta vazio; o valor vem a partir do segundo.
 
-Grava (mesmas colunas do coletor_book.py, para o painel e o regime usarem sem mudar nada):
-  snapshots            WIN$ / WDO$: bid, ask, mid, spread, last (ultimo negocio da fita do Tryd), volumes e imbalance do book,
-                       microprice e a agressao do intervalo pela fita (tryd_fita)
-  niveis               volume dos 5 melhores niveis de cada lado
-  tryd_book_agentes    por nivel, as corretoras com mais volume (agente, quantidade, ordens da janela Ofertas)
+Grava (colunas do coletor_book.py, sessao '*_tryd'):
+  snapshots   WIN$ / WDO$: bid, ask, mid, spread, last (fita), volumes, imbalance, microprice e a agressao do intervalo pela
+              fita. Os volumes "total" somam so os niveis lidos: nao comparar com os do MT5.
+  niveis      volume dos melhores niveis de cada lado
 
-Com o filtro de ordens grandes ligado na janela Ofertas, so a tabela de agentes muda (ficam so as ordens grandes); a
-Profundidade continua completa. O coletor loga a menor ordem vista (`menor ordem`): com o filtro ligado ela sobe.
-
-Uso: python coletor_book_tryd.py [SEGUNDOS] [--db dados/book.db] [--intervalo 1.0] [--niveis 5] [--ativos WINZ26,WDOF27]
+Uso: python coletor_book_tryd.py [GRUPO] [SEGUNDOS] [--db dados/book.db] [--intervalo 1.0] [--niveis 5] [--ativos WDOF27]
 """
 import argparse
 import sqlite3
 import time
-from collections import OrderedDict
 from datetime import datetime
 
 import banco
 import fallback_rtd
-from dde_assinatura import Assinatura
+from dde_tryd import Dde, valor
 from relogio import local_br_ms
 
 TOPICO = "LVL2"
-ATIVOS = ("WINZ26", "WDOF27")        # contratos com as janelas abertas no Tryd (rolagem: ver coletor_tryd.ATIVOS)
-NIVEIS_PROF, LINHAS_ORDENS = 60, 100  # linhas assinadas: profundidade (max 60) e ordens (max 200)
-NIVEIS_COM_AGENTE, AGENTES_POR_NIVEL = 3, 3
-PARADO_S = 60
-
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS tryd_book_agentes (
-    ts_ms INTEGER NOT NULL, sessao TEXT NOT NULL, ativo TEXT NOT NULL, lado TEXT NOT NULL, dist INTEGER NOT NULL,
-    preco REAL, agente TEXT, qtd REAL, ordens INTEGER
-);
-CREATE INDEX IF NOT EXISTS ix_tryd_book_ag ON tryd_book_agentes (ativo, ts_ms);
-"""
+ATIVOS = ("WDOF27",)     # contratos com a Profundidade exportando (rolagem: ver coletor_tryd.ATIVOS)
+NIVEIS_PROF = 10         # 60 disponiveis; cada nivel custa 4 pedidos DDE
+COLUNAS = (0, 1, 3, 4)
+TENTATIVAS = 2
+FITA_PARADA_S = 30
+VAZIOS_MAX = 5           # leituras vazias seguidas antes de reabrir a conversa
 
 
 def simbolo_do(ativo):
@@ -55,18 +43,21 @@ def numero(v):
     return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v == v else None
 
 
-def itens_do(ativo):
-    prof = [f"{ativo}.3.{i}.{c}" for i in range(NIVEIS_PROF) for c in range(5)]
-    ordens = [f"{ativo}.0.{i}.{c}" for i in range(LINHAS_ORDENS) for c in range(6)]
-    return prof + ordens
+def ler_prof(ler, ativo, niveis=NIVEIS_PROF):
+    """Celulas da Profundidade {item: valor}; None se o topo mudou durante a leitura (foto incoerente) em TENTATIVAS."""
+    topo = [f"{ativo}.3.0.{c}" for c in (0, 1)]
+    for _ in range(TENTATIVAS):
+        d = {i: valor(ler(i)) for i in (f"{ativo}.3.{n}.{c}" for n in range(niveis) for c in COLUNAS)}
+        if [valor(ler(i)) for i in topo] == [d[i] for i in topo]:
+            return d
+    return None
 
 
-def profundidade(valor, ativo):
-    """Espelho -> (compras, vendas): listas [(preco, qtd)] do melhor para o pior, sem niveis vazios. `valor(item)`."""
+def profundidade(d, ativo, niveis=NIVEIS_PROF):
+    """Celulas lidas -> (compras, vendas): listas [(preco, qtd)] do melhor para o pior, sem niveis vazios."""
     compras, vendas = [], []
-    for i in range(NIVEIS_PROF):
-        pc, qc = numero(valor(f"{ativo}.3.{i}.0")), numero(valor(f"{ativo}.3.{i}.3"))
-        pv, qv = numero(valor(f"{ativo}.3.{i}.1")), numero(valor(f"{ativo}.3.{i}.4"))
+    for i in range(niveis):
+        pc, pv, qc, qv = (numero(d.get(f"{ativo}.3.{i}.{c}")) for c in COLUNAS)
         if pc and qc and qc > 0:
             compras.append((pc, qc))
         if pv and qv and qv > 0:
@@ -74,48 +65,10 @@ def profundidade(valor, ativo):
     return compras, vendas
 
 
-def ordens(valor, ativo):
-    return [[valor(f"{ativo}.0.{i}.{c}") for c in range(6)] for i in range(LINHAS_ORDENS)]
-
-
-def agregar(linhas, niveis):
-    """Linhas da janela Ofertas [(ag_c, q_c, p_c, p_v, q_v, ag_v), ...] -> (compras, vendas): os `niveis` melhores niveis de
-    cada lado {"preco", "qtd", "ordens", "agentes": {agente: qtd}, "min"} do melhor para o pior."""
-    lados = []
-    for i_ag, i_q, i_p in ((0, 1, 2), (5, 4, 3)):
-        niv = OrderedDict()
-        for l in linhas:
-            p, q = numero(l[i_p]), numero(l[i_q])
-            if not p or not q or q <= 0:
-                continue
-            n = niv.setdefault(p, {"preco": p, "qtd": 0.0, "ordens": 0, "agentes": {}, "min": q})
-            n["qtd"] += q
-            n["ordens"] += 1
-            n["min"] = min(n["min"], q)
-            ag = l[i_ag] if isinstance(l[i_ag], str) and l[i_ag] else "?"
-            n["agentes"][ag] = n["agentes"].get(ag, 0.0) + q
-        lados.append(list(niv.values()))
-    return lados[0][:niveis], lados[1][:niveis]
-
-
-def completos(niveis_lista, n):
-    """Primeiros n niveis da janela Ofertas que NAO sao o ultimo lido (o ultimo pode ter mais ordens alem da linha assinada)."""
-    return niveis_lista[:n] if len(niveis_lista) > n else niveis_lista[:-1]
-
-
-def linhas_agentes(ts, sessao, ativo, compras, vendas):
-    out = []
-    for lado, niv in (("COMPRA", compras), ("VENDA", vendas)):
-        for d, n in enumerate(niv[:NIVEIS_COM_AGENTE], 1):
-            top = sorted(n["agentes"].items(), key=lambda kv: -kv[1])[:AGENTES_POR_NIVEL]
-            for ag, q in top:
-                out.append((ts, sessao, ativo, lado, d, n["preco"], ag, q, n["ordens"]))
-    return out
-
-
 def ultimo_negocio(db, ativo, dia):
-    r = db.execute("SELECT preco FROM tryd_fita WHERE dia=? AND ativo=? ORDER BY num DESC LIMIT 1", (dia, ativo)).fetchone()
-    return r[0] if r else None
+    """(preco, ts da captura) do ultimo negocio da fita no dia; (None, 0) se nao ha."""
+    r = db.execute("SELECT preco, ts_ms FROM tryd_fita WHERE dia=? AND ativo=? ORDER BY num DESC LIMIT 1", (dia, ativo)).fetchone()
+    return r if r else (None, 0)
 
 
 class Contrato:
@@ -125,33 +78,36 @@ class Contrato:
         self.ativo, self.simbolo = ativo, simbolo_do(ativo)
         self.ultimo_num, self.saldo, self.acc, self.anterior = None, 0.0, [0, 0.0, 0.0], None
 
-    def passo(self, db, valor, sessao, niveis, dbf=None):
-        """Le a fita e o espelho; grava se o book mudou. Devolve (gravou, menor_ordem)."""
+    def passo(self, db, ler, sessao, niveis, dbf=None):
+        """Uma leitura: "fita" (fita parada, nao tocou no DDE), "sem book", "incoerente", "igual", "banco" ou "gravou"."""
         dbf = dbf or db  # onde esta a fita (tryd_fita); no teste com banco separado, o banco real so para leitura
-        ts = local_br_ms()
+        ts = int(local_br_ms())
+        dia = ts // 86_400_000
         try:
-            n, c, v, self.ultimo_num = fallback_rtd.fluxo_fita(dbf, self.ativo, ts // 86_400_000, self.ultimo_num)
+            ultimo, ts_fita = ultimo_negocio(dbf, self.ativo, dia)
+            if ts - ts_fita > FITA_PARADA_S * 1000:
+                self.ultimo_num, self.acc = None, [0, 0.0, 0.0]  # ao voltar, a agressao recomeca do ponto atual
+                return "fita"
+            n, c, v, self.ultimo_num = fallback_rtd.fluxo_fita(dbf, self.ativo, dia, self.ultimo_num)
             self.acc = [self.acc[0] + n, self.acc[1] + c, self.acc[2] + v]
         except sqlite3.OperationalError:
-            pass
-        bids, asks = profundidade(valor, self.ativo)
-        if not bids or not asks or bids[0][0] >= asks[0][0]:
-            return False, None  # sem book ainda, leilao ou espelho incompleto
-        chave = tuple(bids[:10] + asks[:10])
+            return "banco"
+        d = ler_prof(ler, self.ativo)
+        if d is None:
+            return "incoerente"
+        bids, asks = profundidade(d, self.ativo)
+        if not bids or not asks:
+            return "sem book"
+        if bids[0][0] >= asks[0][0]:
+            return "incoerente"  # leilao ou foto no meio de um redesenho
+        chave = tuple(bids), tuple(asks)
         if chave == self.anterior:
-            return False, None
+            return "igual"
         from coletor_book import metricas_livro  # mesma conta do MT5
         m = metricas_livro(bids, asks, min(3, niveis))
-        oc, ov = agregar(ordens(valor, self.ativo), NIVEIS_COM_AGENTE + 1)
-        oc, ov = completos(oc, NIVEIS_COM_AGENTE), completos(ov, NIVEIS_COM_AGENTE)
-        if not oc or not ov or oc[0]["preco"] != bids[0][0] or ov[0]["preco"] != asks[0][0]:
-            oc, ov = [], []  # janelas Ofertas e Profundidade chegam em instantes diferentes: sem agentes neste snapshot
-        menor = min((n["min"] for lado in (oc, ov) for n in lado), default=None)
         delta = self.acc[1] - self.acc[2]
         saldo = self.saldo + delta
-        ts = local_br_ms()
         try:
-            ultimo = ultimo_negocio(dbf, self.ativo, ts // 86_400_000)
             db.execute("INSERT OR REPLACE INTO snapshots VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                        (ts, sessao, self.simbolo, m["bid"], m["ask"], m["mid"], m["spread"], ultimo,
                         m["vol_bid_total"], m["vol_ask_total"], m["vol_bid_near"], m["vol_ask_near"],
@@ -160,26 +116,13 @@ class Contrato:
             db.executemany("INSERT INTO niveis VALUES (?,?,?,?,?,?,?)",
                            [(ts, sessao, self.simbolo, lado, i, p, q)
                             for lado, lista in (("COMPRA", bids), ("VENDA", asks)) for i, (p, q) in enumerate(lista[:niveis], 1)])
-            db.executemany("INSERT INTO tryd_book_agentes VALUES (?,?,?,?,?,?,?,?,?)",
-                           linhas_agentes(ts, sessao, self.ativo, oc, ov))
             db.commit()
         except sqlite3.OperationalError as e:
             db.rollback()
             print(f"aviso: gravacao adiada ({e})", flush=True)
-            return False, menor
+            return "banco"
         self.saldo, self.acc, self.anterior = saldo, [0, 0.0, 0.0], chave
-        return True, menor
-
-
-def conectar(ativos):
-    ass = Assinatura(TOPICO)
-    itens = [i for a in ativos for i in itens_do(a)]
-    ok = ass.assinar(itens)
-    print(f"assinados {ok} de {len(itens)} itens do book", flush=True)
-    if ok < 0.9 * len(itens):
-        ass.fechar()
-        raise OSError("janelas Ofertas e Profundidade fechadas ou sem a exportacao DDE ligada no Tryd")
-    return ass
+        return "gravou"
 
 
 def main():
@@ -188,58 +131,52 @@ def main():
     ap.add_argument("segundos", type=float, nargs="?", default=0.0, help="0 = ate parar")
     ap.add_argument("--db", default="dados/book.db")
     ap.add_argument("--intervalo", type=float, default=1.0)
-    ap.add_argument("--niveis", type=int, default=5)
+    ap.add_argument("--niveis", type=int, default=5, help="niveis gravados na tabela niveis")
     ap.add_argument("--ativos", default=",".join(ATIVOS))
     ap.add_argument("--fita-db", default=None, help="banco com a tryd_fita, so leitura (padrao: o mesmo de --db)")
     args = ap.parse_args()
 
     from coletor_book import SCHEMA as SCHEMA_BOOK  # snapshots e niveis (banco de teste novo nao os tem)
-    db = banco.abrir(args.db, SCHEMA_BOOK + SCHEMA)
+    db = banco.abrir(args.db, SCHEMA_BOOK)
     dbf = sqlite3.connect(f"file:{args.fita_db}?mode=ro", uri=True, timeout=30) if args.fita_db else None
     sessao = datetime.now().strftime("%Y%m%d_%H%M%S") + "_tryd"
-    nomes = [a.strip() for a in args.ativos.split(",") if a.strip()]
-    contratos = [Contrato(a) for a in nomes]
+    contratos = [Contrato(a.strip()) for a in args.ativos.split(",") if a.strip()]
     fim = time.time() + args.segundos if args.segundos > 0 else float("inf")
-    print(f"Book do Tryd ({', '.join(nomes)}) -> {args.db} (sessao {sessao})", flush=True)
+    print(f"Book do Tryd ({args.ativos}), {NIVEIS_PROF} niveis -> {args.db} (sessao {sessao})", flush=True)
 
-    ass, gravadas, leituras, menor_visto = None, 0, 0, {}
-    ult_log = ult_aviso = time.time()
-    ult_atual, ult_mudanca = 0, time.time()
-    while time.time() < fim:
-        t0 = time.time()
-        if ass is None or ass.caiu:
-            if ass:
-                ass.fechar()
+    dde, conta, vazios, ms_max, ult_log = None, {}, 0, 0.0, time.time()
+    try:
+        while time.time() < fim:
+            t0 = time.time()
             try:
-                ass = conectar(nomes)
-                ass.bombear(1.0)
+                if dde is None:
+                    dde = Dde(topico=TOPICO, timeout_ms=1000)
+                for c in contratos:
+                    t = time.time()
+                    r = c.passo(db, dde.ler, sessao, args.niveis, dbf)
+                    conta[r] = conta.get(r, 0) + 1
+                    ms_max = max(ms_max, (time.time() - t) * 1000)
+                    vazios = vazios + 1 if r == "sem book" else 0
+                if vazios >= VAZIOS_MAX * len(contratos):  # conversa morta ou janela sem exportar: reabre sem insistir
+                    print("aviso: Profundidade vazia (janela fechada ou sem exportacao DDE?)", flush=True)
+                    dde.fechar()
+                    dde, vazios = None, 0
+                    time.sleep(30)
             except OSError as e:
-                ass = None
-                if time.time() - ult_aviso > 60:
-                    ult_aviso = time.time()
-                    print(f"aviso: {e}", flush=True)
-                time.sleep(5)
-                continue
-            ult_atual, ult_mudanca = ass.atualizacoes, time.time()
-        ass.bombear(max(0.0, args.intervalo - (time.time() - t0)))
-        if ass.atualizacoes != ult_atual:
-            ult_atual, ult_mudanca = ass.atualizacoes, time.time()
-        elif fallback_rtd.em_pregao() and time.time() - ult_mudanca > PARADO_S:
-            print(f"sem atualizacao do Tryd ha {PARADO_S}s: reiniciando", flush=True)
-            return
-        for c in contratos:
-            gravou, menor = c.passo(db, ass.valor, sessao, args.niveis, dbf)
-            gravadas += gravou
-            leituras += 1
-            if menor is not None:
-                menor_visto[c.ativo] = min(menor, menor_visto.get(c.ativo, menor))
-        if time.time() - ult_log > 60:
-            ult_log = time.time()
-            print(f"[{datetime.now():%H:%M:%S}] gravadas {gravadas} de {leituras} leituras; "
-                  f"atualizacoes do Tryd {ass.atualizacoes}; menor ordem vista {menor_visto}", flush=True)
-    print(f"Snapshots do book do Tryd: {gravadas}", flush=True)
-    if ass:
-        ass.fechar()
+                print(f"aviso: {e}", flush=True)
+                dde = None
+                time.sleep(30)
+            if time.time() - ult_log > 60:
+                print(f"[{datetime.now():%H:%M:%S}] {conta}; volta mais lenta {ms_max:.0f} ms", flush=True)
+                conta, ms_max, ult_log = {}, 0.0, time.time()
+            time.sleep(max(0.0, args.intervalo - (time.time() - t0)))
+    except KeyboardInterrupt:
+        pass
+    finally:
+        if dde is not None:
+            dde.fechar()
+        db.close()
+    print(f"fim: {conta}; volta mais lenta {ms_max:.0f} ms", flush=True)
 
 
 if __name__ == "__main__":
