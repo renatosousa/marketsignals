@@ -54,7 +54,7 @@
   // ---------- navegacao comum
   const LINKS = [
     ["Resumo", "/v2"], ["Correlações", "/v2/correlacoes"], ["Fluxo", "/v2/fluxo"],
-    ["Cockpit v3", "/v3"], ["Painel atual", "/"],
+    ["Cockpit v3", "/v3"], ["Dólar", "/dolar"], ["Painel atual", "/"],
     ["Gráfico WIN", "/grafico?ativo=WIN"], ["Gráfico WDO", "/grafico?ativo=WDO"],
     ["Players", "/players"], ["Leilões", "/leiloes"],
   ];
@@ -168,7 +168,7 @@
               label: s.nome,
               stroke: cs[slot % cs.length],
               width: 2,
-              spanGaps: true,
+              spanGaps: !o.lacuna,  // lacuna: minuto sem leitura fica em branco
               points: {
                 show: o.pontos || false, size: 8,
                 fill: cs[slot % cs.length], stroke: css("--surface"), width: 2,

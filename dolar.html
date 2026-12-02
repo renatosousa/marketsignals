@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dólar · Jev-trader</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/uplot@1.6.30/dist/uPlot.min.css">
+<script src="https://cdn.jsdelivr.net/npm/uplot@1.6.30/dist/uPlot.iife.min.js"></script>
+<link rel="stylesheet" href="/estatico/comum.css">
+<style>
+  .fontes { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--ink-2); margin: 0 0 12px; }
+  .fontes span { display: inline-flex; align-items: center; gap: 6px; }
+  .fontes i { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .fontes .ok i { background: var(--good); } .fontes .atrasado i { background: var(--warning); }
+  .fontes .parado i, .fontes .sem i { background: var(--critical); }
+  .fontes .parado, .fontes .sem { color: var(--ink); font-weight: 650; }
+  .topo { position: sticky; top: 0; z-index: 2; background: var(--page); padding: 8px 0; margin: 0; }
+  .bloco { margin-top: 12px; }
+  .tile .val small { font-size: 13px; font-weight: 500; color: var(--ink-2); }
+
+  /* compra cresce para a esquerda e venda para a direita, a partir do centro */
+  .espelho { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; min-width: 130px; }
+  .espelho > span { position: relative; height: 22px; display: flex; align-items: center; padding: 0 6px;
+    font-variant-numeric: tabular-nums; font-size: 12px; }
+  .espelho > span:first-child { justify-content: flex-end; }
+  .espelho i { position: absolute; top: 2px; bottom: 2px; opacity: .28; }
+  .espelho .c i { right: 0; background: var(--pos); border-radius: 4px 0 0 4px; }
+  .espelho .v i { left: 0; background: var(--neg); border-radius: 0 4px 4px 0; }
+  .espelho b { position: relative; font-weight: 500; }
+  .livro { display: grid; grid-template-columns: auto 1fr auto; gap: 2px 8px; align-items: center;
+    font-variant-numeric: tabular-nums; font-size: 13px; }
+  .livro .cab { color: var(--ink-2); font-size: 12px; font-weight: 600; }
+  .livro .espelho.cab > span { height: auto; padding-bottom: 2px; }
+  .livro .melhor { font-weight: 650; }
+
+  .corr td { vertical-align: middle; }
+  .corr th.esp, .corr td.esp { min-width: 150px; }
+  .corr .gr { color: var(--muted); display: block; font-size: 11px; }
+  .corr th:first-child, .corr td:first-child { position: sticky; left: 0; background: var(--surface); z-index: 1; }
+  .alta { max-height: none; }
+  .lado { display: inline-block; min-width: 52px; font-weight: 650; }
+  .rolagem { max-height: 330px; overflow: auto; }
+  .rolagem thead th { position: sticky; top: 0; background: var(--surface); }
+  td.esq, th.esq { text-align: left; }
+  @media (max-width: 520px) {
+    .corr th, .corr td { padding: 3px 3px; }
+    .corr th { font-size: 11px; white-space: normal; }
+    #grandes td.esq { white-space: normal; }
+    .corr th.esp, .corr td.esp { min-width: 96px; }
+    .corr .espelho { min-width: 90px; }
+    .corr .espelho > span { padding: 0 3px; font-size: 11px; }
+    .corr td:first-child { max-width: 76px; overflow: hidden; text-overflow: ellipsis; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Dólar</h1>
+    <span class="sub" id="atualizado">carregando…</span>
+  </header>
+  <div class="fontes" id="fontes"></div>
+  <div class="erro" id="erro" role="status" aria-live="polite"></div>
+
+  <div class="filtros topo" role="toolbar" aria-label="Janela">
+    <span class="sub">Últimos</span>
+    <div class="seg" id="janela">
+      <button type="button" data-j="5" aria-pressed="true">5 min</button>
+      <button type="button" data-j="15" aria-pressed="false">15 min</button>
+      <button type="button" data-j="60" aria-pressed="false">60 min</button>
+    </div>
+  </div>
+
+  <div class="tiles compactas" id="tiles"></div>
+
+  <div class="grade bloco">
+    <div class="card">
+      <div class="card-top"><h3>Livro agora</h3><span class="unid" id="livro-sub" style="margin:0"></span></div>
+      <div id="livro"><div class="vazio">carregando…</div></div>
+    </div>
+    <div class="card">
+      <div class="card-top"><h3>Ordens grandes paradas no livro</h3><span class="unid" id="paredes-sub" style="margin:0"></span></div>
+      <div class="tab-wrap" id="paredes"><div class="vazio">carregando…</div></div>
+      <p class="nota">Só os 2 melhores níveis de cada lado, em fotos a cada 5 s. Uma ordem pode ser cancelada antes de negociar.</p>
+    </div>
+  </div>
+
+  <div class="card bloco">
+    <div class="card-top">
+      <h3>Corretoras</h3>
+      <div class="seg" id="ordem" role="group" aria-label="Ordenar corretoras">
+        <button type="button" data-o="livro" aria-pressed="true">Livro</button>
+        <button type="button" data-o="agr" aria-pressed="false">Agressão</button>
+        <button type="button" data-o="pos" aria-pressed="false">Posição</button>
+      </div>
+    </div>
+    <div class="unid" id="corr-sub"></div>
+    <div class="tab-wrap alta" id="corretoras"><div class="vazio">carregando…</div></div>
+    <p class="nota" id="corr-nota"></p>
+  </div>
+
+  <div class="grade bloco">
+    <div class="card"><h3>Preço</h3><div class="unid">último negócio de cada minuto</div><div class="graf" id="g-preco"></div></div>
+    <div class="card"><h3>Saldo de agressão no dia</h3><div class="unid">contratos comprados menos vendidos a mercado, acumulado dos negócios lidos</div><div class="graf" id="g-agr"></div></div>
+    <div class="card"><h3>Desequilíbrio do livro</h3><div class="unid">média por minuto nos 3 melhores níveis: +100% só compra, −100% só venda</div><div class="graf" id="g-des"></div></div>
+    <div class="card">
+      <div class="card-top">
+        <h3>Agressões grandes</h3>
+        <div class="seg" id="corte" role="group" aria-label="Tamanho mínimo em contratos">
+          <button type="button" data-c="50" aria-pressed="true">50+</button>
+          <button type="button" data-c="100" aria-pressed="false">100+</button>
+          <button type="button" data-c="200" aria-pressed="false">200+</button>
+        </div>
+      </div>
+      <div class="rolagem" id="grandes"><div class="vazio">carregando…</div></div>
+      <p class="nota">Negócios seguidos da mesma corretora, do mesmo lado e com até 0,1 s entre eles contam como uma agressão.
+        Direto é negócio combinado fora do livro e não entra no saldo.</p>
+    </div>
+  </div>
+  <p class="nota" id="rodape"></p>
+</main>
+
+<script src="/estatico/comum.js"></script>
+<script>
+(() => {
+  "use strict";
+  const $ = s => document.querySelector(s);
+  const { fmt, sinal, esc, classeSinal, dataBRCurta } = V2;
+  let janela = 5, ordem = "livro", corte = 50, d = null;
+  V2.nav("/dolar");
+
+  const pct = v => v == null ? "–" : `${fmt(v * 100, 0)}%`;
+  const dois = n => String(n).padStart(2, "0");
+  const horaMs = ms => ms == null ? "–"
+    : `${dois(Math.floor(ms / 3600e3))}:${dois(Math.floor(ms / 60e3) % 60)}:${dois(Math.floor(ms / 1e3) % 60)}`;
+  const horaMin = m => `${dois(Math.floor(m / 60))}:${dois(m % 60)}`;
+  const diaBR = s => s == null ? "–" : dataBRCurta(new Date(s * 1000).toISOString().slice(0, 10));
+  const tempo = s => s < 60 ? `${s} s` : `${Math.floor(s / 60)} min`;
+  const LADO = { C: ["Compra", "pos"], V: ["Venda", "neg"], D: ["Direto", ""] };
+  const lado = l => `<span class="lado ${LADO[l][1]}">${LADO[l][0]}</span>`;
+  const espelho = (c, v, max, dec = 0) => {
+    const w = x => x ? Math.max(1, Math.abs(x) / max * 100) : 0;
+    return `<div class="espelho"><span class="c"><i style="width:${w(c)}%"></i><b>${fmt(c, dec)}</b></span>` +
+      `<span class="v"><i style="width:${w(v)}%"></i><b>${fmt(v, dec)}</b></span></div>`;
+  };
+  const tile = (rot, val, det) => `<div class="card tile"><div class="rot">${rot}</div><div class="val">${val}</div><div class="det">${det}</div></div>`;
+
+  function fontes() {
+    const txt = { ok: "", atrasado: "atrasada", parado: "parada", sem: "sem dados", fechado: "fora do pregão" };
+    $("#fontes").innerHTML = d.fontes.map(f => {
+      const idade = f.idade_s == null || f.status === "fechado" ? "" : ` há ${tempo(f.idade_s)}`;
+      return `<span class="${f.status}"><i aria-hidden="true"></i>${esc(f.nome)} ${[txt[f.status], idade].join("").trim()}</span>`;
+    }).join("");
+  }
+
+  function tiles() {
+    const p = d.preco, a = d.agressao, b = d.book, saldo = a.compra - a.venda;
+    $("#tiles").innerHTML =
+      tile("Preço", fmt(p.ultimo, 1),
+        `<span class="${classeSinal(p.var)}">${sinal(p.var, 1)}</span> desde ${diaBR(p.dia_anterior)}<br>` +
+        `<span class="${classeSinal(p.var_janela)}">${sinal(p.var_janela, 1)}</span> em ${janela} min<br>mín ${fmt(p.min, 1)}<br>máx ${fmt(p.max, 1)}`) +
+      tile("Saldo de agressão", `<span class="${classeSinal(saldo)}">${sinal(saldo, 0)}</span>`,
+        `compra ${fmt(a.compra, 0)}<br>venda ${fmt(a.venda, 0)}<br>fita leu ${pct(a.captura)}`) +
+      tile("Livro, 3 níveis", b ? `<span class="${classeSinal(b.imbalance)}">${sinal(b.imbalance * 100, 0)}%</span>` : "–",
+        b ? `compra ${fmt(b.vol_c, 0)}<br>venda ${fmt(b.vol_v, 0)}` : "sem book");
+  }
+
+  function livro() {
+    const b = d.book;
+    if (!b || !b.niveis.length) { $("#livro").innerHTML = '<div class="vazio">sem book do Tryd</div>'; $("#livro-sub").textContent = ""; return; }
+    const max = Math.max(1, ...b.niveis.flatMap(n => [n.c ? n.c[1] : 0, n.v ? n.v[1] : 0]));
+    $("#livro-sub").textContent = `${horaMs(b.ts_ms % 86400e3)} · contratos por nível`;
+    $("#livro").innerHTML = '<div class="livro"><span class="cab">Compra</span><div></div><span class="cab">Venda</span>' +
+      b.niveis.map((n, i) => `<span class="${i ? "" : "melhor"}">${n.c ? fmt(n.c[0], 1) : "–"}</span>` +
+        espelho(n.c && n.c[1], n.v && n.v[1], max) +
+        `<span class="${i ? "" : "melhor"}">${n.v ? fmt(n.v[0], 1) : "–"}</span>`).join("") + "</div>";
+  }
+
+  function paredes() {
+    $("#paredes-sub").textContent = `${d.grande} contratos ou mais`;
+    $("#paredes").innerHTML = d.paredes.length
+      ? `<table><thead><tr><th>Lado</th><th>Preço</th><th class="esq">Corretora</th><th>Ordem</th><th>À vista há</th></tr></thead><tbody>` +
+        d.paredes.map(p => `<tr><td>${lado(p.lado)}</td><td>${fmt(p.preco, 1)}</td><td class="esq">${esc(p.corretora)}</td>` +
+          `<td>${fmt(p.maior, 0)}</td><td>${p.ha_s ? tempo(p.ha_s) : "agora"}</td></tr>`).join("") + "</tbody></table>"
+      : '<div class="vazio">nenhuma ordem grande nos 2 melhores níveis agora</div>';
+  }
+
+  const PESO = {
+    livro: c => c.livro_c + c.livro_v,
+    agr: c => Math.abs(c.agr_c - c.agr_v),
+    pos: c => Math.abs(c.pos_var || 0),
+  };
+  function corretoras() {
+    const l = [...d.corretoras].sort((a, b) => PESO[ordem](b) - PESO[ordem](a)).slice(0, 12);
+    const max = Math.max(1, ...l.flatMap(c => [c.livro_c, c.livro_v]));
+    const n = v => `<td class="${classeSinal(v)}">${sinal(v, 0)}</td>`;
+    $("#corr-sub").textContent = `12 maiores por ${{ livro: "presença no livro", agr: "saldo de agressão", pos: "mudança de posição" }[ordem]} em ${janela} min, em contratos`;
+    $("#corretoras").innerHTML = `<table class="corr"><thead><tr><th>Corretora</th><th class="esp" style="text-align:center">Livro: compra | venda</th>` +
+      `<th>Agressão</th><th>Pos. ${janela} min</th><th>Pos. dia</th></tr></thead><tbody>` +
+      l.map(c => `<tr><td>${esc(c.nome)}${c.grupo === c.nome ? "" : `<span class="gr">${esc(c.grupo)}</span>`}</td>` +
+        `<td class="esp">${espelho(c.livro_c, c.livro_v, max)}</td>${n(c.agr_c - c.agr_v)}${n(c.pos_var)}${n(c.pos)}</tr>`).join("") +
+      "</tbody></table>";
+    $("#corr-nota").textContent = `Livro: média de ${d.fotos_ofertas} fotos, nos 2 melhores níveis. Agressão: saldo a mercado dos negócios lidos. ` +
+      "Pos.: comprado menos vendido, direto da tabela do Tryd, completa. O grupo é uma hipótese sobre quem opera por cada corretora.";
+  }
+
+  function grandes() {
+    const l = d.grandes.filter(g => g.qtd >= corte);
+    $("#grandes").innerHTML = l.length
+      ? `<table><thead><tr><th>Hora</th><th class="esq">Lado</th><th class="esq">Corretora</th><th>Contratos</th><th>Preço</th></tr></thead><tbody>` +
+        l.map(g => `<tr><td>${horaMs(g.ms)}</td><td class="esq">${lado(g.lado)}</td>` +
+          `<td class="esq">${esc(g.corretora)}${g.contra && g.contra !== g.corretora ? ` × ${esc(g.contra)}` : ""}</td><td>${fmt(g.qtd, 0)}</td>` +
+          `<td title="de ${fmt(g.de, 1)} a ${fmt(g.ate, 1)} em ${g.n} negócio(s)">${fmt(g.ate, 1)}</td></tr>`).join("") + "</tbody></table>"
+      : `<div class="vazio">nenhuma com ${corte} contratos ou mais hoje</div>`;
+  }
+
+  function graficos() {
+    const s = d.series, o = { altura: 190, lacuna: true };
+    V2.grafico("g-preco", s.t, [{ nome: "WDO", v: s.preco }], { ...o, dec: 1 });
+    V2.grafico("g-agr", s.t, [{ nome: "Saldo", v: s.agressao }], { ...o, dec: 0, zero: true });
+    V2.grafico("g-des", s.t, [{ nome: "Desequilíbrio", v: s.desequilibrio.map(v => v == null ? null : v * 100) }],
+      { ...o, dec: 0, zero: true, fmtY: v => `${sinal(v, 0)}%`, fmtEixo: v => `${fmt(v, 0)}%` });
+  }
+
+  function desenhar() {
+    if (!d) return;
+    if (d.vazio) { $("#atualizado").textContent = `${d.ativo}: sem negócios nos últimos 8 dias`; return; }
+    $("#atualizado").textContent = `${d.ativo} · ${diaBR(d.dia)} ${horaMs(d.preco.hora_ms)}${d.aberto ? "" : " · fora do pregão"}`;
+    fontes(); tiles(); livro(); paredes(); corretoras(); grandes(); graficos();
+    const lac = d.lacunas.map(([a, b]) => `${horaMin(a)} a ${horaMin(b)}`).join(", ");
+    $("#rodape").textContent = `A fita leu ${pct(d.agressao.captura_dia)} dos negócios do dia` +
+      (lac ? `, sem nenhum dado de ${lac}` : "") + ". Os saldos de agressão são uma amostra. Leitura dos dados, não recomendação.";
+  }
+
+  async function buscar() {
+    const pedida = janela, r = await fetch(`/api/dolar?janela=${pedida}`);
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.erro || r.status);
+    if (pedida !== janela) return;
+    d = j;
+    desenhar();
+  }
+  const laco = V2.laco(buscar, 5000);
+
+  function seletor(id, attr, fn) {
+    $(id).addEventListener("click", e => {
+      const b = e.target.closest("button");
+      if (!b) return;
+      $(id).querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", x === b));
+      fn(b.dataset[attr]);
+    });
+  }
+  seletor("#janela", "j", v => { janela = Number(v); laco.agora(); });
+  seletor("#ordem", "o", v => { ordem = v; if (d && !d.vazio) corretoras(); });
+  seletor("#corte", "c", v => { corte = Number(v); if (d && !d.vazio) grandes(); });
+})();
+</script>
+</body>
+</html>

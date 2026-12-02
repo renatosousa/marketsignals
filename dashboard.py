@@ -59,6 +59,7 @@ import grafico_quant as gq
 import leiloes
 import monitor_saude
 import opcoes_manual as om
+import painel_dolar
 import painel_v2
 import painel_v3
 import players
@@ -70,7 +71,7 @@ CACHE_S = 3.0
 CACHE_PLAYERS_S = 10.0  # o saldo do Tryd muda a cada 10 s
 CACHE_LEILOES_S = 30.0  # o resultado sai uma vez por dia; o calculo (pandas sobre 20 mil linhas) nao precisa rodar a cada pedido
 CACHE_V2_S = {"resumo": 5.0, "correlacoes": 30.0, "fluxo": 30.0, "fechamento": 60.0, "saude": 15.0,
-              "cockpit_v3": 2.0, "regioes_v3": 2.0, "opcoes_v3": 2.0}
+              "cockpit_v3": 2.0, "regioes_v3": 2.0, "opcoes_v3": 2.0, "dolar": 3.0}
 INICIO_PREGAO_H = 9
 ESTATICOS = {"comum.css": "text/css; charset=utf-8", "comum.js": "application/javascript; charset=utf-8",
              "v3.css": "text/css; charset=utf-8", "v3.js": "application/javascript; charset=utf-8"}
@@ -853,6 +854,19 @@ def main():
                     return self.enviar(400, b'{"erro":"ativo invalido (ex.: WINZ26, PETR4)"}', "application/json")
                 try:
                     self.enviar(200, app.players(idx, ativo), "application/json; charset=utf-8")
+                except Exception as e:
+                    self.enviar(500, json.dumps({"erro": f"{e.__class__.__name__}: {e}"}).encode(),
+                                "application/json")
+            elif u.path == "/dolar":
+                self.enviar(200, (AQUI / "dolar.html").read_bytes(), "text/html; charset=utf-8")
+            elif u.path == "/api/dolar":
+                janela = parse_qs(u.query).get("janela", ["5"])[0]
+                if janela not in [str(j) for j in painel_dolar.JANELAS]:
+                    return self.enviar(400, b'{"erro":"janela invalida (5|15|60)"}', "application/json")
+                try:
+                    self.enviar(200, app.v2("dolar", ("dolar", janela),
+                                            lambda con: painel_dolar.dolar(con, int(janela))),
+                                "application/json; charset=utf-8")
                 except Exception as e:
                     self.enviar(500, json.dumps({"erro": f"{e.__class__.__name__}: {e}"}).encode(),
                                 "application/json")
