@@ -12,11 +12,12 @@ Diferencas em relacao ao MT5, que o consumidor precisa conhecer:
   - Simbolos B3: WIN$ -> WINFUT, WDO$ -> WDOFUT (o RTD ja aponta para o vencimento vigente: WDOF27 em dez/2026),
     IND$ -> WINFUT, DI1Fxx e DAPxxx -> <codigo>_F_0, acoes e ETFs -> <codigo>_B_0. BIT$ e IB:VIX nao tem fonte aqui.
 
-Uso por dentro dos coletores: `reserva_disponivel()` diz se o Profit esta aberto; `rodar_macro` e `rodar_snapshots`
+Uso por dentro dos coletores: `reserva_disponivel()` diz se o Tryd esta aberto; `rodar_macro` e `rodar_snapshots`
 rodam o laco e devolvem quando o MT5 voltar (o supervisor reinicia o coletor e ele conecta no MT5 de novo).
 """
 import os
 import sqlite3
+import subprocess
 import time
 from datetime import datetime
 
@@ -117,7 +118,9 @@ def fluxo_fita(db, ativo, dia, ultimo_num):
 
 
 def reserva_disponivel():
-    return cp.profit_aberto()
+    """O servidor RTD (RTDTrading.RTDServer) e o tryd.exe, nao o profitchart.exe. Com o Tryd fechado nao conecta: o COM o abriria."""
+    r = subprocess.run(["tasklist", "/FI", "IMAGENAME eq tryd.exe", "/NH"], capture_output=True, text=True)
+    return "tryd.exe" in r.stdout.lower()
 
 
 class Leitor:
